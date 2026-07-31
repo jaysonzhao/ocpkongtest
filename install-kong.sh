@@ -92,13 +92,13 @@ install_kong() {
   helm upgrade --install "$RELEASE_NAME" "$HELM_CHART" \
     --namespace "$NAMESPACE" \
     --values <(env PG_HOST="$pg_ip" KONG_NAMESPACE="$NAMESPACE" \
-      yq '.deployment.hostAliases[0].ip = env(PG_HOST) | .deployment.hostAliases[0].hostnames = ["kong-postgres-postgresql", "kong-postgres-postgresql.kong.svc"] | .namespace = env(KONG_NAMESPACE)' \
+      yq '.env.database = "postgres" | .deployment.hostAliases[0].ip = env(PG_HOST) | .deployment.hostAliases[0].hostnames = ["kong-postgres-postgresql", "kong-postgres-postgresql.kong.svc"] | .namespace = env(KONG_NAMESPACE)' \
       "$HELM_VALUES" 2>&1) \
     && { log_info "Helm release deployed (yq values)."; } \
     || { \
       helm upgrade --install "$RELEASE_NAME" "$HELM_CHART" \
         --namespace "$NAMESPACE" \
-        --values <(sed "s/10.129.3.134/$pg_ip/g" "$HELM_VALUES") \
+        --values <(sed -e "s/10.129.3.134/$pg_ip/g" -e '/^database:/d' -e '/^env:/a\  database: postgres' "$HELM_VALUES") \
         --create-namespace \
         --wait --timeout=5m 2>&1 \
         && { log_info "Helm release deployed (sed values)."; } \
@@ -131,8 +131,6 @@ wait_kong_ready() {
 deploy_test_app() {
   log_step "Deploying test app (hello-openshift)"
   kubectl delete ingress hello-ingress protected-ingress -n "$NAMESPACE" --ignore-not-found=true 2>/dev/null || true
-  # Only clean K8s-managed consumers/secrets if they exist from prior runs;
-  # in DB-backed mode consumers are managed via Admin API in test_auth_and_rate_limit.
   kubectl delete KongPlugin key-auth-plugin acl-plugin rate-limit-plugin -n "$NAMESPACE" --ignore-not-found=true 2>/dev/null || true
   kubectl apply -f ./hello-openshift.yaml
   wait_for_pods "$NAMESPACE" "app=hello-openshift" "120s"
@@ -163,7 +161,6 @@ smoke_test() {
   local proxy_host="${1:?proxy host required}"
   local proxy_url="http://${proxy_host}"
   local hello_host="hello.${proxy_host}"
-  local secure_host="secure.${proxy_host}"
   local ok=0
 
   # Basic routing
@@ -175,17 +172,6 @@ smoke_test() {
     log_info "  ✓ HTTP 200"
   else
     log_error "  ✗ Expected 200, got $code"
-    ((ok++))
-  fi
-
-  # Auth: no key → 401
-  log_info "Test: /secure no key → 401"
-  code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 10 \
-    -H "Host: $secure_host" "$proxy_url/secure" 2>/dev/null || echo "000")
-  if [[ "$code" == "401" ]]; then
-    log_info "  ✓ HTTP 401 (key-auth working)"
-  else
-    log_error "  ✗ Expected 401, got $code"
     ((ok++))
   fi
 
@@ -213,40 +199,41 @@ test_auth_and_rate_limit() {
   local kong_pod
   kong_pod=$(get_pod "$NAMESPACE" "app.kubernetes.io/name=kong")
   # Admin API is HTTP on port 8001 inside the container; port-forward to local 8001
-  kubectl port-forward -n "$NAMESPACE" "pod/$kong_pod" 8001:8001 &
+  kubectl port-forward -n "$NAMESPACE" "pod/$kong_pod" 8444:8444 &
   local pf_pid=$!
   sleep 3
 
   # Create consumers + credentials directly via Admin API (DB-backed Kong supports POST)
+  # Admin API is HTTPS on 8444 (SSL) inside the container
   log_info "Creating consumers via Admin API..."
   local test_id basic_id
-  test_id=$(curl -s -X POST http://localhost:8001/consumers \
+  test_id=$(curl -sk -X POST https://localhost:8444/consumers \
     -H "Content-Type: application/json" \
     -d '{"username":"test-consumer"}' 2>/dev/null | \
     python3 -c "import json,sys; d=json.load(sys.stdin); print(d.get('id','ERROR'))")
-  basic_id=$(curl -s -X POST http://localhost:8001/consumers \
+  basic_id=$(curl -sk -X POST https://localhost:8444/consumers \
     -H "Content-Type: application/json" \
     -d '{"username":"basic-consumer"}' 2>/dev/null | \
     python3 -c "import json,sys; d=json.load(sys.stdin); print(d.get('id','ERROR'))")
   log_info "Consumers: test-consumer=$test_id basic-consumer=$basic_id"
 
-  curl -s -X POST "http://localhost:8001/consumers/${test_id}/key-auth" \
+  curl -sk -X POST "https://localhost:8444/consumers/${test_id}/key-auth" \
     -H "Content-Type: application/json" \
     -d "{\"key\":\"$test_key\"}" 2>/dev/null | python3 -m json.tool 2>/dev/null | grep -q id && \
     log_info "test-consumer key-auth: OK" || log_warn "test-consumer key-auth failed"
 
-  curl -s -X POST "http://localhost:8001/consumers/${test_id}/acls" \
+  curl -sk -X POST "https://localhost:8444/consumers/${test_id}/acls" \
     -H "Content-Type: application/json" \
     -d '{"group":"authenticated-users"}' 2>/dev/null | python3 -m json.tool 2>/dev/null | grep -q id && \
-    curl -s -X POST "http://localhost:8001/consumers/${test_id}/acls" \
+    curl -sk -X POST "https://localhost:8444/consumers/${test_id}/acls" \
       -H "Content-Type: application/json" \
       -d '{"group":"premium-users"}' 2>/dev/null | python3 -m json.tool 2>/dev/null | grep -q id && \
     log_info "test-consumer ACLs: OK" || log_warn "ACL creation issue"
 
-  curl -s -X POST "http://localhost:8001/consumers/${basic_id}/key-auth" \
+  curl -sk -X POST "https://localhost:8444/consumers/${basic_id}/key-auth" \
     -H "Content-Type: application/json" \
     -d "{\"key\":\"$basic_key\"}" 2>/dev/null | python3 -m json.tool 2>/dev/null | grep -q id && \
-    curl -s -X POST "http://localhost:8001/consumers/${basic_id}/acls" \
+    curl -sk -X POST "https://localhost:8444/consumers/${basic_id}/acls" \
       -H "Content-Type: application/json" \
       -d '{"group":"basic-users"}' 2>/dev/null | python3 -m json.tool 2>/dev/null | grep -q id && \
     log_info "basic-consumer credentials: OK" || log_warn "basic-consumer failed"
@@ -342,6 +329,42 @@ main() {
     -o jsonpath='{.status.loadBalancer.ingress[0].hostname}' 2>/dev/null || \
     kubectl get svc -n "$NAMESPACE" "${RELEASE_NAME}-kong-proxy" \
     -o jsonpath='{.status.loadBalancer.ingress[0].ip}' 2>/dev/null)
+
+  # Create hello ingress
+  local hello_host="hello.${proxy_host}"
+  sed "s|REPLACE_WITH_PROXY_HOST|${hello_host}|g" ./hello-ingress.yaml | \
+    kubectl apply -n "$NAMESPACE" -f -
+  log_info "Hello ingress host: $hello_host"
+
+  # Wait for KIC to sync the ingress to Kong
+  log_info "Waiting for Ingress controller to sync ingress..."
+  local ic_pod
+  ic_pod=$(get_pod "$NAMESPACE" "app.kubernetes.io/name=kong")
+  local synced=false
+  for i in {1..30}; do
+    if kubectl logs -n "$NAMESPACE" "$ic_pod" -c ingress-controller --tail=5 2>/dev/null | grep -q "Successfully synced"; then
+      synced=true
+      break
+    fi
+    sleep 2
+  done
+  if $synced; then
+    log_info "Ingress synced."
+  else
+    log_warn "Ingress sync not confirmed — continuing anyway."
+  fi
+
+  # Wait for ELB to stabilize and route to Kong (ELB target registration can lag)
+  log_info "Waiting for ELB targets to register..."
+  for i in {1..12}; do
+    code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 5 \
+      -H "Host: ${hello_host}" "http://${proxy_host}/" 2>/dev/null || echo "000")
+    if [[ "$code" == "200" ]]; then
+      log_info "ELB routing confirmed (HTTP $code)."
+      break
+    fi
+    sleep 5
+  done
 
   echo ""
   log_info "Proxy URL: http://${proxy_host}"

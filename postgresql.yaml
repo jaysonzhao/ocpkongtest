@@ -30,6 +30,25 @@ spec:
     requests:
       storage: 1Gi
 ---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: kong-postgres
+  namespace: kong
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: kong-postgres-hostmount-anyuid
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:openshift:scc:hostmount-anyuid
+subjects:
+  - kind: ServiceAccount
+    name: kong-postgres
+    namespace: kong
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -45,9 +64,9 @@ spec:
       labels:
         app: kong-postgres
     spec:
-      # Run as root so the postgres entrypoint script can chown the data dir.
-      # hostmount-anyuid allows runAsUser=0; postgres gosu drops to postgres user
-      # (UID 1001080000) for the actual server process.
+      serviceAccountName: kong-postgres
+      # Run as root to allow postgres entrypoint script to chown data dir.
+      # gosu drops to postgres user (UID 1001080000) for the actual server.
       securityContext:
         runAsUser: 0
       containers:
