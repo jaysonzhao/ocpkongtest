@@ -1,0 +1,44 @@
+{
+  "_format_version": "3.0",
+  "consumers": [
+    {"username": "test-consumer"},
+    {"username": "basic-consumer"}
+  ],
+  "keyauth_credentials": [
+    {"consumer": {"username": "test-consumer"}, "key": "KONG_TEST_API_KEY_abc123xyz789"},
+    {"consumer": {"username": "basic-consumer"}, "key": "KONG_BASIC_API_KEY_def456uvw012"}
+  ],
+  "acls": [
+    {"consumer": {"username": "test-consumer"}, "group": "authenticated-users"},
+    {"consumer": {"username": "test-consumer"}, "group": "premium-users"},
+    {"consumer": {"username": "basic-consumer"}, "group": "basic-users"}
+  ],
+  "plugins": [
+    {
+      "name": "key-auth",
+      "route": "kong.protected-ingress.hello-openshift.secure.a8451a47ea64f477ebf0058e52e0ae08-1621985033.us-east-2.elb.amazonaws.com.8080",
+      "config": {
+        "key_names": ["apikey", "x-api-key"],
+        "key_in_header": true,
+        "key_in_query": true
+      }
+    },
+    {
+      "name": "acl",
+      "route": "kong.protected-ingress.hello-openshift.secure.a8451a47ea64f477ebf0058e52e0ae08-1621985033.us-east-2.elb.amazonaws.com.8080",
+      "config": {
+        "allow": ["authenticated-users", "premium-users"],
+        "hide_groups_header": true
+      }
+    },
+    {
+      "name": "rate-limiting",
+      "route": "kong.protected-ingress.hello-openshift.secure.a8451a47ea64f477ebf0058e52e0ae08-1621985033.us-east-2.elb.amazonaws.com.8080",
+      "config": {
+        "minute": 5,
+        "policy": "local",
+        "error_code": 429
+      }
+    }
+  ]
+}

@@ -1,0 +1,105 @@
+# Kong on OpenShift 4.20 — DB-backed mode
+# Deploys PostgreSQL + Kong Gateway + IC
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kong
+  labels:
+    app.kubernetes.io/name: kong
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: kong-postgres-password
+  namespace: kong
+type: Opaque
+stringData:
+  password: kongpass123
+  username: kong
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: kong-postgres-data
+  namespace: kong
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kong-postgres
+  namespace: kong
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: kong-postgres
+  template:
+    metadata:
+      labels:
+        app: kong-postgres
+    spec:
+      # Run as root so the postgres entrypoint script can chown the data dir.
+      # hostmount-anyuid allows runAsUser=0; postgres gosu drops to postgres user
+      # (UID 1001080000) for the actual server process.
+      securityContext:
+        runAsUser: 0
+      containers:
+        - name: postgres
+          image: postgres:15-alpine
+          ports:
+            - containerPort: 5432
+          env:
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: kong-postgres-password
+                  key: username
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: kong-postgres-password
+                  key: password
+            - name: POSTGRES_DB
+              value: kong
+            # PGDATA must be a subdirectory — EBS mount point has lost+found which
+            # initdb rejects as the data directory itself.
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          securityContext:
+            allowPrivilegeEscalation: false
+            # CAP_CHOWN is needed for postgres entrypoint script; hostmount-anyuid
+            # allows this even with capabilities drop - but we keep CAP_CHOWN.
+          volumeMounts:
+            - name: postgres-data
+              mountPath: /var/lib/postgresql/data
+          resources:
+            limits:
+              cpu: 500m
+              memory: 512Mi
+            requests:
+              cpu: 100m
+              memory: 256Mi
+      volumes:
+        - name: postgres-data
+          persistentVolumeClaim:
+            claimName: kong-postgres-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: kong-postgres
+  namespace: kong
+spec:
+  type: ClusterIP
+  ports:
+    - port: 5432
+      targetPort: 5432
+  selector:
+    app: kong-postgres

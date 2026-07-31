@@ -1,0 +1,80 @@
+# Kong Helm Chart — OpenShift 4.20 Values
+# DB-less mode with Ingress Controller enabled
+
+namespace: kong
+
+enterprise:
+  enabled: false
+
+env:
+  database: "off"
+
+ingressController:
+  enabled: true
+  ingressClass: kong
+  env:
+    KongIngressSelector: default
+    EnableEjdb: false
+
+image:
+  repository: kong
+  tag: "3.6"
+  pullPolicy: IfNotPresent
+
+proxy:
+  enabled: true
+  type: LoadBalancer
+  http:
+    enabled: true
+    port: 80
+  tls:
+    enabled: true
+    port: 443
+
+serviceAccount:
+  create: true
+  name: kong-kong
+  annotations: {}
+
+podSecurityContext: {}
+
+# Critical: disable hardcoded runAsUser/runAsGroup so OpenShift
+# can inject its dynamic UID/GID
+containerSecurityContext:
+  enabled: false
+
+resources:
+  limits:
+    cpu: 1000m
+    memory: 2Gi
+  requests:
+    cpu: 500m
+    memory: 1Gi
+
+replicaCount: 1
+
+readinessProbe:
+  httpGet:
+    path: /status/ready
+    port: 8100
+  initialDelaySeconds: 5
+  periodSeconds: 10
+
+livenessProbe:
+  httpGet:
+    path: /status/live
+    port: 8100
+  initialDelaySeconds: 30
+  periodSeconds: 30
+
+adminAPI:
+  enabled: false
+
+migration:
+  image:
+    repository: kong
+    tag: "3.6"
+  preUpgradeMigration:
+    enabled: true
+  postUpgradeMigration:
+    enabled: false

@@ -1,0 +1,21 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: deck-sync
+  namespace: kong
+spec:
+  restartPolicy: Never
+  containers:
+    - name: deck
+      image: kong/deck:latest
+      command: ["/bin/sh"]
+      args:
+        - "-c"
+        - "/usr/local/bin/deck gateway sync /config/config.json --kong-addr https://localhost:8444 --tls-skip-verify 2>&1; echo EXIT:$?"
+      volumeMounts:
+        - name: config
+          mountPath: /config
+  volumes:
+    - name: config
+      configMap:
+        name: kong-declarative-config

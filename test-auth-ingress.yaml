@@ -1,0 +1,27 @@
+# Protected Ingress — requires: valid API key + authenticated-users group + rate limiting
+# Host placeholder will be substituted at install time.
+#
+# Usage:
+#   curl -H "Host: <HOST>" -H "apikey: <KEY>" http://<proxy>/secure
+#
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: protected-ingress
+  annotations:
+    # Enable key-auth, ACL (group authorization), and rate-limiting
+    konghq.com/plugins: key-auth-plugin,acl-plugin,rate-limit-plugin
+    konghq.com/strip-path: "true"
+spec:
+  ingressClassName: kong
+  rules:
+    - host: REPLACE_WITH_PROXY_HOST
+      http:
+        paths:
+          - path: /secure
+            pathType: Prefix
+            backend:
+              service:
+                name: hello-openshift
+                port:
+                  number: 8080

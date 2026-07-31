@@ -1,0 +1,148 @@
+# ============================================================
+# Kong Helm Chart — OpenShift 4.20 Values
+# DB-backed (PostgreSQL) + Ingress Controller
+#
+# IMPORTANT: Kong chart auto-prefixes env vars with KONG_:
+#   env.PG_HOST → KONG_KONG_PG_HOST (wrong)
+#   env.KONG_PG_HOST → KONG_KONG_PG_HOST (wrong)
+# Use hostAliases to resolve PostgreSQL DNS in init containers, and set env.PG_HOST
+# so chart adds KONG_ prefix → KONG_PG_HOST, which Kong reads correctly.
+# ============================================================
+
+namespace: kong
+
+enterprise:
+  enabled: false
+
+env:
+  database: postgres
+  pg_host: "kong-postgres.kong.svc"
+
+# NOTE: PG vars here are prefixed to KONG_KONG_PG_*, but the wait-for-db init
+# container uses hostAliases instead (see deployment.hostAliases below).
+# These PG_HOST vars apply to the Kong proxy/controller containers (not init containers).
+# They produce KONG_KONG_PG_HOST etc. — correct for Kong entrypoint which reads KONG_KONG_*
+pg_host: "kong-postgres.kong.svc"
+pg_port: "5432"
+pg_user: "kong"
+pg_password: "kongpass123"
+pg_database: "kong"
+
+# Explicitly set KONG_PG_PASSWORD to override chart's auto-env (which renders blank
+# due to secretKeyRef not resolving).  Applied to ALL containers including wait-for-db.
+env:
+  pg_host: "kong-postgres.kong.svc"
+  pg_port: "5432"
+  pg_user: "kong"
+  pg_password: "kongpass123"
+  pg_database: "kong"
+  KONG_PG_PASSWORD: "kongpass123"
+
+# hostAliases resolves PostgreSQL DNS in ALL containers (proxy, controller, init containers)
+# Find PG pod IP with: kubectl get pod -n kong -l app.kubernetes.io/name=postgresql -o jsonpath='{.items[0].status.podIP}'
+deployment:
+  hostAliases:
+    - ip: "10.129.3.158"
+      hostnames:
+        - kong-postgres
+        - kong-postgres.kong.svc
+  # Custom init container runs migrations bootstrap before Kong starts
+  initContainers:
+    - name: db-bootstrap
+      image: kong:3.9
+      command: ["/bin/sh", "-c"]
+      args:
+        - |
+          echo "=== Bootstrapping migrations ==="
+          kong migrations bootstrap
+          echo "=== Migrations done ==="
+      env:
+        - name: KONG_DATABASE
+          value: postgres
+        - name: KONG_PG_HOST
+          value: kong-postgres.kong.svc
+        - name: KONG_PG_PORT
+          value: "5432"
+        - name: KONG_PG_USER
+          value: kong
+        - name: KONG_PG_PASSWORD
+          value: kongpass123
+        - name: KONG_PG_DATABASE
+          value: kong
+
+ingressController:
+  enabled: true
+  ingressClass: kong
+  env:
+    EnableEjdb: false
+
+image:
+  repository: kong
+  tag: "3.9"
+  pullPolicy: IfNotPresent
+
+proxy:
+  enabled: true
+  type: LoadBalancer
+  http:
+    enabled: true
+    port: 80
+  tls:
+    enabled: true
+    port: 443
+
+serviceAccount:
+  create: true
+  name: kong-kong
+  annotations: {}
+
+podSecurityContext: {}
+
+# Critical: disable hardcoded runAsUser/runAsGroup so OpenShift
+# can inject dynamic UID/GID (required for restricted SCC)
+containerSecurityContext:
+  enabled: false
+
+resources:
+  limits:
+    cpu: 1000m
+    memory: 2Gi
+  requests:
+    cpu: 500m
+    memory: 1Gi
+
+replicaCount: 1
+
+startupProbe:
+  httpGet:
+    path: /status
+    port: 8100
+  initialDelaySeconds: 10
+  periodSeconds: 10
+  failureThreshold: 24
+
+readinessProbe:
+  httpGet:
+    path: /status
+    port: 8100
+  initialDelaySeconds: 60
+  periodSeconds: 10
+
+livenessProbe:
+  httpGet:
+    path: /status
+    port: 8100
+  initialDelaySeconds: 90
+  periodSeconds: 30
+
+adminAPI:
+  enabled: true
+  type: ClusterIP
+  http:
+    enabled: true
+    port: 8001
+
+migrations:
+  preUpgrade: false
+  postUpgrade: false
+  init: false  # Disable chart's init-migrations job — db-bootstrap init container handles bootstrap

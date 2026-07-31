@@ -1,0 +1,17 @@
+# KongPlugin: ACL — Access Control List
+# Restricts access to consumers based on their group membership.
+# Only consumers in 'authenticated-users' or 'premium-users' are allowed.
+# Usage: oc apply -f test-acl-plugin.yaml -n kong
+---
+apiVersion: configuration.konghq.com/v1
+kind: KongPlugin
+metadata:
+  name: acl-plugin
+  labels:
+    app: kong-test
+plugin: acl
+config:
+  allow:
+    - authenticated-users
+    - premium-users
+  hide_groups_header: true

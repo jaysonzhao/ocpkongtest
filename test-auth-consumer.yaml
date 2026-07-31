@@ -1,0 +1,54 @@
+# KongConsumer with KeyAuth credentials and ACL groups
+# NOTE: For Kong 3.9 OSS + KIC 3.5 in DB-less mode, the KongConsumer
+# controller has a known bug and may not sync consumers to Kong's LMDB.
+# Workaround: Use KIC 3.6+ or deploy with a database.
+#
+# Usage: oc apply -f test-auth-consumer.yaml -n kong
+---
+apiVersion: configuration.konghq.com/v1
+kind: KongConsumer
+metadata:
+  name: test-consumer
+  labels:
+    app: kong-test
+username: test-consumer
+credentials:
+  - key-auth
+consumerGroups:
+  - authenticated-users
+  - premium-users
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: test-consumer-key
+  labels:
+    konghq.com/consumer: test-consumer
+    konghq.com/credential: key-auth
+type: Opaque
+stringData:
+  key: KONG_TEST_API_KEY_abc123xyz789
+---
+# Second consumer — only in 'basic-users' group (ACL will deny)
+apiVersion: configuration.konghq.com/v1
+kind: KongConsumer
+metadata:
+  name: basic-consumer
+  labels:
+    app: kong-test
+username: basic-consumer
+credentials:
+  - key-auth
+consumerGroups:
+  - basic-users
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: basic-consumer-key
+  labels:
+    konghq.com/consumer: basic-consumer
+    konghq.com/credential: key-auth
+type: Opaque
+stringData:
+  key: KONG_BASIC_API_KEY_def456uvw012

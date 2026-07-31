@@ -1,0 +1,17 @@
+# KongPlugin: Rate Limiting
+# Applies per consumer (or global if no consumerRef).
+# Limits: 5 requests per minute per consumer.
+# Usage: oc apply -f test-rate-limit-plugin.yaml -n kong
+---
+apiVersion: configuration.konghq.com/v1
+kind: KongPlugin
+metadata:
+  name: rate-limit-plugin
+  labels:
+    app: kong-test
+plugin: rate-limiting
+config:
+  minute: 5
+  policy: local
+  error_code: 429
+  error_message: "Rate limit exceeded. Please try again later."

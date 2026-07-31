@@ -1,0 +1,19 @@
+# KongPlugin: Key Authentication
+# Requires a valid API key in the request (key-auth plugin)
+# NOTE: plugin and config are at the root level (v1 CRD structure)
+# Usage: oc apply -f test-key-auth-plugin.yaml -n kong
+---
+apiVersion: configuration.konghq.com/v1
+kind: KongPlugin
+metadata:
+  name: key-auth-plugin
+  labels:
+    app: kong-test
+plugin: key-auth
+config:
+  key_names:
+    - apikey
+    - x-api-key
+  key_in_header: true
+  key_in_query: true
+  hide_credentials: false
